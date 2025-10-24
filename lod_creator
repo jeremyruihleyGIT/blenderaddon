@@ -1,0 +1,217 @@
+import bpy
+
+class OBJECT_OT_DecimateAdd(bpy.types.Operator):
+    """Create 5 LOD versions with different decimation levels"""
+    bl_idname = "object.decimate_add"
+    bl_label = "Generate LODs"
+    bl_options = {'REGISTER', 'UNDO'}
+    
+    def execute(self, context):
+        original_obj = context.active_object
+        
+        # Error checking first
+        if not original_obj:
+            self.report({'ERROR'}, "No object selected!")
+            return {'CANCELLED'}
+            
+        if original_obj.type != 'MESH':
+            self.report({'ERROR'}, "Selected object is not a mesh!")
+            return {'CANCELLED'}
+        
+        # Create LOD collection
+        collection_name = f"{original_obj.name}_LOD_Collection"
+        lod_collection = bpy.data.collections.new(collection_name)
+        bpy.context.scene.collection.children.link(lod_collection)
+        
+        # First add original object as LOD0
+        original_obj.name = f"{original_obj.name}_LOD0"
+        for col in original_obj.users_collection:
+            col.objects.unlink(original_obj)
+        lod_collection.objects.link(original_obj)
+
+
+        # Calculate spacing based on object dimensions
+        bbox = [original_obj.dimensions.x, original_obj.dimensions.y, original_obj.dimensions.z]
+        spacing = max(bbox) * 1.2  # 20% padding
+        
+
+        # Store original selection
+        original_selection = context.selected_objects.copy()
+        last_obj = original_obj
+        
+        
+        # Create 5 copies with increasing decimation
+        for i in range(1, 6):
+            
+            # Select only the original object
+            bpy.ops.object.select_all(action='DESELECT')
+            last_obj.select_set(True)
+            context.view_layer.objects.active = last_obj
+            
+            # Duplicate the object
+            bpy.ops.object.duplicate()
+            lod_obj = context.active_object
+            lod_obj.name = f"{original_obj.name[:-1]}{i}"  # Replace 0 with current index
+            
+            # Position relative to last object with proper spacing
+            lod_obj.location.x = last_obj.location.x + spacing
+            
+            # Add decimate modifier with different ratios
+            ratio = 1.0 - (i * 0.15)  # 100%, 85%, 70%, 55%, 40%, 25%
+            decimate_mod = lod_obj.modifiers.new(name=f'Decimate_L{i+1}', type='DECIMATE')
+            decimate_mod.ratio = ratio
+            
+            # Remove from default collection and add to LOD collection
+            for col in lod_obj.users_collection:
+                col.objects.unlink(lod_obj)
+            lod_collection.objects.link(lod_obj)
+            
+            # Update last_obj reference for next iteration
+            last_obj = lod_obj
+             
+            
+            self.report({'INFO'}, f"Created {lod_obj.name} at {ratio*100:.0f}%")
+               
+        # Restore original selection
+        bpy.ops.object.select_all(action='DESELECT')
+        for obj in original_selection:
+            obj.select_set(True)
+        context.view_layer.objects.active = original_obj
+        
+        # Force UI update
+        for area in bpy.context.screen.areas:
+            if area.type == 'OUTLINER':
+                area.tag_redraw()
+        
+        return {'FINISHED'}
+          
+
+
+class OBJECT_OT_ApplyTransforms(bpy.types.Operator):
+    """Applies Transforms to Selected Objects"""
+    bl_idname = "object.apply_transforms"
+    bl_label = "Applies Transforms"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        original_obj = context.active_object
+        
+        # Error checking first
+        if not original_obj:
+            self.report({'ERROR'}, "No object selected!")
+            return {'CANCELLED'}
+            
+        if original_obj.type != 'MESH':
+            self.report({'ERROR'}, "Selected object is not a mesh!")
+            return {'CANCELLED'}
+        
+        # Select
+        bpy.ops.object.transform_apply(
+        location=True,
+        rotation=True,
+        scale=True
+        )
+        # Force UI update
+        for area in bpy.context.screen.areas:
+            if area.type == 'OUTLINER':
+                area.tag_redraw()
+            
+        return {'FINISHED'}
+
+class OBJECT_OT_MoveCenter(bpy.types.Operator):
+    """Moves Selected Objects to Center"""
+    bl_idname = "object.move_to_center"
+    bl_label = "Moves to Center"
+    bl_options = {'REGISTER', 'UNDO'}
+    def execute(self, context):
+        
+        bpy.ops.view3d.snap_cursor_to_center()
+        bpy.ops.object.select_all(action='SELECT')
+        bpy.ops.view3d.snap_selected_to_cursor(use_offset=False)
+        
+        return {'FINISHED'}    
+
+
+
+
+
+class LODExporterPanel(bpy.types.Panel):
+    """Ruihley's LOD Creator Panel"""
+    bl_label = "Ruihley LOD Creator"
+    bl_idname = "PT_LODExporter"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Ruihley LOD"
+    
+    def draw(self, context):
+        layout = self.layout
+        
+        # Selection Information
+        layout.label(text="Select a mesh type object.", icon="RESTRICT_SELECT_OFF")
+        layout.box()
+        
+        obj = context.active_object
+        
+        if obj and obj.select_get():
+            layout.label(text=f"Selected: {obj.name}", icon='OBJECT_DATA')
+            layout.prop(obj, "name")
+            layout.label(text=f"Type: {obj.type}")
+            
+            # Create LOD's Button
+            decimate_row = layout.row()
+            decimate_row.operator(
+            "object.decimate_add",
+            text="Create LOD's",
+            icon='ONIONSKIN_ON'
+            )
+            layout.label(text="Creates an LOD collection.", icon="NODE_SOCKET_GEOMETRY")
+            layout.label(text="15% Reduction Each", icon="NODE_SOCKET_GEOMETRY")
+            layout.box()            
+            
+        else:
+            layout.separator()
+            layout.label(text="No Object Selected", icon='ERROR')
+            layout.separator()
+            layout.box()
+        
+        
+        # Set all LOD Mesh to Center
+        movetocenter_row = layout.row()
+        movetocenter_row.operator(
+        "object.move_to_center",
+        text="Move LODS to Center",
+        icon="EMPTY_ARROWS"
+        )
+        layout.label(text="Select LODs and move to center.", icon="NODE_SOCKET_GEOMETRY")
+        layout.box()
+        
+        # Apply Transforms Button
+        applytrans_row = layout.row()
+        applytrans_row.operator(
+        "object.apply_transforms",
+        text="Apply Transforms",
+        icon="AREA_JOIN_DOWN"
+        )
+        layout.label(text="Apply all transforms to selected objects data.", icon="NODE_SOCKET_GEOMETRY")
+        layout.box()
+        
+        # Credit Area
+        layout.label(text="Created by Jeremy Ruihley", icon="RGB_RED")
+        
+
+        
+
+
+# Registration
+classes = (LODExporterPanel, OBJECT_OT_DecimateAdd, OBJECT_OT_ApplyTransforms, OBJECT_OT_MoveCenter)
+
+def register():
+    for cls in classes:
+        bpy.utils.register_class(cls)
+
+def unregister():
+    for cls in reversed(classes):
+        bpy.utils.unregister_class(cls)
+
+if __name__ == "__main__":
+    register()
